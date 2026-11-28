@@ -136,7 +136,7 @@ export const AREA_OFFSETS: [number, number][] = [[0, 0], [0.022, 0], [-0.022, 0]
 
 export const OVERPASS_HOSTS = ['overpass-api.de', 'overpass.kumi.systems', 'overpass.private.coffee'];
 
-interface OsmEl { type: string; id: number; tags?: Record<string, string> }
+interface OsmEl { type: string; id: number; tags?: Record<string, string>; timestamp?: string }
 
 export function businessCategory(t: Record<string, string>): string | null {
   for (const k of ['shop', 'craft', 'office', 'amenity', 'tourism', 'healthcare', 'leisure']) {
@@ -145,6 +145,35 @@ export function businessCategory(t: Record<string, string>): string | null {
     return `${k}=${v}`;
   }
   return null;
+}
+
+/** Last time the listing was edited or confirmed on the ground (OpenStreetMap "check_date" tags), if known. */
+export function lastConfirmed(el: OsmEl): Date | null {
+  const t = el.tags ?? {};
+  const dates = [el.timestamp, t.check_date, t['check_date:email'], t['check_date:opening_hours'], t['survey:date']]
+    .map((d) => (d ? new Date(d) : null)).filter((d): d is Date => !!d && !Number.isNaN(d.getTime()));
+  return dates.length ? new Date(Math.max(...dates.map((d) => d.getTime()))) : null;
+}
+export function isStale(d: Date | null, years: number, now = new Date()): boolean {
+  return !!d && now.getTime() - d.getTime() > years * 365.25 * 86_400_000;
+}
+
+/** Last edit dates of known listings (one light query), to re-check prospects kept from previous days. */
+export async function osmLastEdits(externalIds: string[], fetchFn?: typeof fetch): Promise<Map<string, Date | null>> {
+  const ids: Record<string, number[]> = { node: [], way: [], relation: [] };
+  for (const x of externalIds) { const m = x.match(/^osm:(node|way|relation)\/(\d+)$/); if (m) ids[m[1]].push(Number(m[2])); }
+  const parts = Object.entries(ids).filter(([, v]) => v.length).map(([k, v]) => `${k}(id:${v.join(',')});`);
+  const out = new Map<string, Date | null>();
+  if (!parts.length) return out;
+  const q = `[out:json][timeout:25];(${parts.join('')});out meta;`;
+  for (const host of OVERPASS_HOSTS) {
+    try {
+      const r = await getJson<{ elements: OsmEl[] }>(`https://${host}/api/interpreter?data=${encodeURIComponent(q)}`, { fetchFn });
+      for (const el of r.elements ?? []) out.set(`osm:${el.type}/${el.id}`, lastConfirmed(el));
+      return out;
+    } catch { /* next mirror */ }
+  }
+  return out;   // unknown: nothing is excluded
 }
 
 export function toProspect(el: OsmEl, city: string, country = 'FR', language = 'fr'): RawOpportunity | null {
@@ -164,7 +193,7 @@ export function toProspect(el: OsmEl, city: string, country = 'FR', language = '
     url: el.type === 'wikidata' ? `https://www.wikidata.org/wiki/Q${el.id}` : `https://www.openstreetmap.org/${el.type}/${el.id}`,
     title: need === 'website' ? `Site vitrine pour ${t.name} (${category}, ${city})` : `Supports marketing pour ${t.name} (${category}, ${city})`,
     text, buyerName: t.name.slice(0, 120), buyerContact: email || null, postedAt: new Date(),
-    raw: { prospect: true, need, category, city, website, language, country },
+    raw: { prospect: true, need, category, city, website, language, country, listing_updated_at: lastConfirmed(el)?.toISOString() ?? null },
   };
 }
 
@@ -182,7 +211,7 @@ export const osmBusinesses: Connector = async ({ config, maxItems, fetchFn }) =>
   const r = Number(config.radius_m ?? 1500);
   // Small areas keep each Overpass query light (the public servers reject heavy queries when busy).
   let elements: OsmEl[] | null = null; const errors: string[] = [];
-  const q = `[out:json][timeout:25];(nwr(around:${r},${lat},${lon})["email"]["name"];nwr(around:${r},${lat},${lon})["contact:email"]["name"];nwr(around:${r},${lat},${lon})["website"]["name"]["shop"];nwr(around:${r},${lat},${lon})["website"]["name"]["craft"];nwr(around:${r},${lat},${lon})["website"]["name"]["amenity"~"restaurant|cafe|bar|fast_food|pub|dentist|doctors|veterinary|driving_school"];);out tags 400;`;
+  const q = `[out:json][timeout:25];(nwr(around:${r},${lat},${lon})["email"]["name"];nwr(around:${r},${lat},${lon})["contact:email"]["name"];nwr(around:${r},${lat},${lon})["website"]["name"]["shop"];nwr(around:${r},${lat},${lon})["website"]["name"]["craft"];nwr(around:${r},${lat},${lon})["website"]["name"]["amenity"~"restaurant|cafe|bar|fast_food|pub|dentist|doctors|veterinary|driving_school"];);out meta 400;`;
   for (const host of OVERPASS_HOSTS) {
     try { elements = (await getJson<{ elements: OsmEl[] }>(`https://${host}/api/interpreter?data=${encodeURIComponent(q)}`, { fetchFn })).elements ?? []; break; }
     catch (e) { errors.push((e as Error).message.slice(0, 160)); }
@@ -196,7 +225,10 @@ export const osmBusinesses: Connector = async ({ config, maxItems, fetchFn }) =>
   const data = { elements };
   const seen = new Set<string>();
   const out: RawOpportunity[] = [];
+  const maxAge = Number(config.max_age_years ?? 4);
   for (const el of data.elements ?? []) {
+    // Listings nobody has touched for years often carry an email that no longer exists (bounces hurt the mailbox reputation).
+    if (isStale(lastConfirmed(el), maxAge)) continue;
     const p = toProspect(el, city, country, language);
     const k = String(p?.buyerContact ?? p?.raw.website ?? '');
     if (!p || seen.has(k)) continue;

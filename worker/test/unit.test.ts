@@ -327,3 +327,32 @@ describe('delivery failures are never counted as prospect replies', () => {
     expect(classifyAutomated('salon@x.fr', 'Re: votre site', 'Bonjour, oui ça m’intéresse')).toBeNull();
   });
 });
+
+describe('prospect quality and timing (lessons from published cold-email studies)', () => {
+  it('sets aside directory listings not updated for years, using the latest edit or on-the-ground check', async () => {
+    const { lastConfirmed, isStale } = await import('../src/connectors/osm.js');
+    const now = new Date('2026-11-28T12:00:00Z');
+    expect(isStale(lastConfirmed({ type: 'node', id: 1, timestamp: '2019-03-01T00:00:00Z', tags: {} }), 4, now)).toBe(true);
+    expect(isStale(lastConfirmed({ type: 'node', id: 1, timestamp: '2019-03-01T00:00:00Z', tags: { check_date: '2025-06-01' } }), 4, now)).toBe(false);
+    expect(isStale(lastConfirmed({ type: 'node', id: 1, tags: {} }), 4, now)).toBe(false);   // unknown: kept
+  });
+  it('sends prospecting emails on weekday mornings in the recipient time zone', async () => {
+    const { inSendWindow } = await import('../src/agents/comms.js');
+    const wed0830Paris = new Date('2026-12-02T07:30:00Z');
+    expect(inSendWindow('FR', 'Lyon', undefined, wed0830Paris)).toBe(true);
+    expect(inSendWindow('CA', 'Vancouver', undefined, wed0830Paris)).toBe(false);          // 23:30 the day before in Vancouver
+    expect(inSendWindow('FR', 'Lyon', undefined, new Date('2026-12-02T15:00:00Z'))).toBe(false);   // 16:00 in Paris
+    expect(inSendWindow('FR', 'Lyon', undefined, new Date('2026-12-05T08:00:00Z'))).toBe(false);   // Saturday
+  });
+  it('reports only verifiable website gaps', async () => {
+    const { auditWebsite } = await import('../src/connectors/siteaudit.js');
+    const site = (routes: Record<string, { status: number; html?: string; url?: string } | 'down'>) => (async (u: string) => {
+      const r = routes[u]; if (!r || r === 'down') throw new Error('unreachable');
+      const res = new Response(r.html ?? '', { status: r.status, headers: { 'content-type': 'text/html' } }); Object.defineProperty(res, 'url', { value: r.url ?? u }); return res;
+    }) as unknown as typeof fetch;
+    expect(await auditWebsite('https://good.example', site({ 'https://good.example/': { status: 200, html: '<meta name="viewport" content="width=device-width">' } }))).toEqual([]);
+    expect(await auditWebsite('http://old.example', site({ 'https://old.example/': 'down', 'http://old.example/': { status: 200, html: '<html><body>Bienvenue</body></html>' } }))).toEqual(['no_https', 'not_mobile']);
+    expect(await auditWebsite('dead.example', site({}))).toEqual(['unreachable']);
+    expect(await auditWebsite('https://www.facebook.com/salon', site({}))).toEqual([]);   // not their own site
+  });
+});

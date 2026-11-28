@@ -42,12 +42,16 @@ export const sendOutbox: Handler = async (ctx) => {
   const policy = await getSetting<{ daily_send_cap: number }>(ctx.sql, 'comms.policy', { daily_send_cap: 40 });
   const [{ n: sentToday }] = await ctx.sql`select count(*)::int as n from public.messages where direction = 'outbound' and status = 'sent' and sent_at >= date_trunc('day', now())`;
   const budget = Math.max(0, policy.daily_send_cap - sentToday);
-  const queue = await ctx.sql`select m.*, c.subject as conv_subject, c.lead_id from public.messages m join public.conversations c on c.id = m.conversation_id
+  const queue = await ctx.sql`select m.*, c.subject as conv_subject, c.lead_id,
+        (select o.analysis->>'country' from public.leads l join public.opportunities o on o.id = l.opportunity_id where l.id = c.lead_id) as country,
+        (select o.analysis->>'city' from public.leads l join public.opportunities o on o.id = l.opportunity_id where l.id = c.lead_id) as city
+      from public.messages m join public.conversations c on c.id = m.conversation_id
       where m.direction = 'outbound' and m.status = 'approved' and m.to_addr ~* '^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$' and m.send_attempts < 5
       order by m.created_at limit ${budget}`;
   const id = await identity(ctx.sql);
   let sent = 0, failed = 0, sentOutreach = 0;
   const pacing = ctx.env.GITHUB_ACTIONS === 'true';
+  const window = await getSetting<SendWindow>(ctx.sql, 'prospecting.send_window', DEFAULT_WINDOW);
   // Stop well before the task's own time limit: what is not sent now is sent at the next cycle (nothing is lost).
   const deadline = Date.now() + Math.max(30, Number(ctx.task.timeout_seconds ?? 180) - 30) * 1000;
   for (const m of queue) {
@@ -60,6 +64,8 @@ export const sendOutbox: Handler = async (ctx) => {
       const attachments = ((m.attachments as { filename: string; content_b64: string; contentType?: string; cid?: string }[]) ?? [])
         .map((a) => ({ filename: a.filename, content: Buffer.from(a.content_b64, 'base64'), contentType: a.contentType, ...(a.cid ? { cid: a.cid } : {}) }));
       const prospecting = /^(outreach|followup):/.test(String(m.idempotency_key ?? ''));
+      // Prospecting emails go out on weekday mornings, in the recipient's own time zone (when replies are most likely).
+      if (prospecting && pacing && !inSendWindow(String(m.country ?? 'FR'), String(m.city ?? ''), window)) continue;
       if (prospecting && sentOutreach >= 5) continue;   // at most 5 prospecting emails per run; the rest go next cycle (checked BEFORE waiting)
       if (prospecting && sentOutreach > 0 && pacing) {
         const wait = 25000 + Math.random() * 35000;   // human-like pace
@@ -151,3 +157,20 @@ export const followUp: Handler = async (ctx) => {
     return { followup: n };
   });
 };
+
+export type SendWindow = { days: number[]; from_hour: number; to_hour: number };
+export const DEFAULT_WINDOW: SendWindow = { days: [1, 2, 3, 4, 5], from_hour: 8, to_hour: 13 };
+const TZ: Record<string, string> = { FR: 'Europe/Paris', BE: 'Europe/Brussels', LU: 'Europe/Luxembourg', MC: 'Europe/Monaco', GB: 'Europe/London', IE: 'Europe/Dublin',
+  NL: 'Europe/Amsterdam', PT: 'Europe/Lisbon', MA: 'Africa/Casablanca', TN: 'Africa/Tunis', SN: 'Africa/Dakar', CI: 'Africa/Abidjan', CA: 'America/Toronto',
+  AU: 'Australia/Sydney', NZ: 'Pacific/Auckland', US: 'America/New_York' };
+const CITY_TZ: Record<string, string> = { Vancouver: 'America/Vancouver', Calgary: 'America/Edmonton', Edmonton: 'America/Edmonton', Winnipeg: 'America/Winnipeg',
+  Halifax: 'America/Halifax', Perth: 'Australia/Perth', Adelaide: 'Australia/Adelaide', Brisbane: 'Australia/Brisbane', Darwin: 'Australia/Darwin',
+  'Los Angeles': 'America/Los_Angeles', 'San Francisco': 'America/Los_Angeles', Seattle: 'America/Los_Angeles', Chicago: 'America/Chicago', Denver: 'America/Denver', Austin: 'America/Chicago', Dallas: 'America/Chicago' };
+/** True when it is a weekday morning (by default Mon-Fri, 8:00-12:59) for the recipient. */
+export function inSendWindow(country: string, city: string, w: SendWindow = DEFAULT_WINDOW, now = new Date()): boolean {
+  const tz = CITY_TZ[city] ?? TZ[country] ?? 'Europe/Paris';
+  const parts = new Intl.DateTimeFormat('en-GB', { timeZone: tz, weekday: 'short', hour: '2-digit', hourCycle: 'h23' }).formatToParts(now);
+  const day = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].indexOf(parts.find((p) => p.type === 'weekday')?.value ?? '');
+  const hour = Number(parts.find((p) => p.type === 'hour')?.value ?? 0);
+  return w.days.includes(day) && hour >= w.from_hour && hour < w.to_hour;
+}

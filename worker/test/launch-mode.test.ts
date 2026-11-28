@@ -55,7 +55,7 @@ const net = fakeFetch({ ai, json: { 'https://hn.algolia.com/api/v1/search_by_dat
 const run = (w: string) => runWorker({ sql, workerId: w, env, fetchFn: net.fn, mail, timeBudgetMs: 120_000 });
 
 beforeAll(async () => {
-  db = await freshDb(); sql = db.sql; await registerOwner(sql);
+  db = await freshDb(); sql = db.sql; await sql`update public.sources set enabled = true where kind <> 'directory'`; await registerOwner(sql);
   await sql`update public.settings set value = value || '{"mode": "free_pilot"}'::jsonb where key = 'business.mode'`;
     await sql`update public.settings set value = value || '{"enabled": true, "beneficiary": "Autonomous AI Studio", "iban": "FR76 3000 6000 0112 3456 7890 189", "bic": "AGRIFRPP"}'::jsonb where key = 'finance.payment_instructions'`;
 });

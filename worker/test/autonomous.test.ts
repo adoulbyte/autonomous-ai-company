@@ -52,7 +52,7 @@ const net = fakeFetch({ ai, json: { 'https://hn.algolia.com/api/v1/search_by_dat
 const run = (w: string) => runWorker({ sql, workerId: w, env, fetchFn: net.fn, mail, timeBudgetMs: 120_000 });
 
 beforeAll(async () => {
-  db = await freshDb(); sql = db.sql; await registerOwner(sql);
+  db = await freshDb(); sql = db.sql; await sql`update public.sources set enabled = true where kind <> 'directory'`; await registerOwner(sql);
   await sql`update public.settings set value = '{"mode": "paid", "max_active_pilots": 10, "ask_review": true}' where key = 'business.mode'`;
   await sql`update public.settings set value = value || '{"currency": "USD"}'::jsonb where key = 'pricing.policy'`;
   await sql`update public.settings set value = value || '{"company_name": "Test Studio", "sender_name": "J. Doe — Test Studio", "signature": "J. Doe — Test Studio", "ai_disclosure": "Test Studio delivers with AI-assisted production and independent quality control."}'::jsonb where key = 'business.identity'`;

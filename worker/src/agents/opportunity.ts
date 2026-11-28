@@ -9,7 +9,8 @@ import { clamp01, detectInjection, normalizeForFingerprint, sha256, untrusted } 
 import { enqueue } from '../queue.js';
 import { getSetting, logEvent, type Sql, type Tx } from '../db.js';
 import type { RawOpportunity } from '../connectors/types.js';
-import { areaAt } from '../connectors/osm.js';
+import { isStale, osmLastEdits, areaAt } from '../connectors/osm.js';
+import { auditWebsite } from '../connectors/siteaudit.js';
 import { scoreOpportunity, type ScoringRules, type ScoringWeights } from '../scoring.js';
 import { getMode, isPilot } from '../mode.js';
 
@@ -77,19 +78,42 @@ const prospectFromDirectory = async (ctx: Parameters<Handler>[0], key: string, s
     noMx = ok.filter((x) => !x).length;
     items = items.filter((_, k) => ok[k]);
   }
+  // Businesses that already have a website: a quick factual check of it. A broken, insecure or non-mobile site is a concrete,
+  // verifiable need (redesign), quoted in the first email; a good site keeps the marketing offer.
+  if (ctx.env.GITHUB_ACTIONS === 'true') {
+    const withSite = items.filter((i) => i.raw.website).slice(0, 12);
+    await Promise.all(withSite.map(async (i) => {
+      const gaps = await auditWebsite(String(i.raw.website), ctx.fetchFn ?? fetch);
+      if (gaps.length) i.raw = { ...i.raw, need: 'website', redesign: true, site_gaps: gaps };
+    }));
+  }
   // The marketing strategist's focus: trades that respond best are contacted first, the least responsive last.
   const strategy = await getSetting<{ focus_categories?: string[]; deprioritize_categories?: string[] }>(ctx.sql, 'marketing.strategy', {});
   const prio = (it: RawOpportunity) => (strategy.focus_categories ?? []).includes(String(it.raw.category)) ? 1 : (strategy.deprioritize_categories ?? []).includes(String(it.raw.category)) ? -1 : 0;
   items = [...items].sort((x, y) => prio(y) - prio(x));
+  // Prospects kept from previous days are re-checked: listings not updated for years are set aside before any email.
+  const [src] = await ctx.sql`select config from public.sources where key = ${key}`;
+  const maxAge = Number(((src?.config ?? {}) as { max_age_years?: number }).max_age_years ?? 4);
+  const waiting = await ctx.sql`select o.external_id from public.opportunities o join public.sources s on s.key = o.source_key
+      where s.kind = 'directory' and o.status = 'monitoring' and o.decision = 'investigate' and o.external_id like 'osm:%' order by o.discovered_at limit 120`;
+  const edits = waiting.length ? await osmLastEdits(waiting.map((w) => String(w.external_id)), ctx.fetchFn) : new Map<string, Date | null>();
+  const stale = new Set([...edits].filter(([, d]) => isStale(d, maxAge)).map(([k]) => k));
+  let expired = 0;
   return finish(ctx, async (tx) => {
     const [{ n: today }] = await tx`select count(*)::int as n from public.leads l join public.sources s on s.key = l.source
         where s.kind = 'directory' and l.created_at >= date_trunc('day', now())`;
     let room = Math.max(0, dailyProspectCap(policy) - Number(today));
     let created = 0, duplicates = 0, pursued = 0, kept = 0;
     // Prospects kept from previous days go first.
-    const backlog = await tx`select o.id from public.opportunities o join public.sources s on s.key = o.source_key
+    const backlog = await tx`select o.id, o.external_id from public.opportunities o join public.sources s on s.key = o.source_key
         where s.kind = 'directory' and o.status = 'monitoring' and o.decision = 'investigate' order by o.discovered_at limit ${room}`;
-    for (const b of backlog) { await tx`select public.pursue_opportunity(${b.id}::uuid)`; pursued++; room--; }
+    for (const b of backlog) {
+      if (stale.has(String(b.external_id))) {   // listing not updated for years: its email is probably obsolete
+        await tx`update public.opportunities set status = 'expired', decision_reasons = array['Directory listing not updated for years: email likely obsolete'] where id = ${b.id}`;
+        expired++; continue;
+      }
+      await tx`select public.pursue_opportunity(${b.id}::uuid)`; pursued++; room--;
+    }
     for (const it of items) {
       const email = String(it.buyerContact ?? '').toLowerCase();
       const dup = await tx`select 1 from public.opportunities where (source_key = ${key} and external_id = ${it.externalId}) or lower(buyer_contact) = ${email}
@@ -100,6 +124,7 @@ const prospectFromDirectory = async (ctx: Parameters<Handler>[0], key: string, s
           on conflict (url, content_hash) do update set fetched_at = now() returning id`;
       const need = String(it.raw.need ?? 'website');
       const analysis = { prospect: true, need, language: it.raw.language ?? 'fr', country: it.raw.country ?? 'FR', category: it.raw.category, city: it.raw.city, website: it.raw.website ?? null,
+        redesign: it.raw.redesign === true, site_gaps: it.raw.site_gaps ?? [],
         rationale: `${it.buyerName} (${it.raw.category}, ${it.raw.city}) publishes a professional email address. ${NEED_LABEL[need] ?? ''}` };
       const [opp] = await tx`insert into public.opportunities(source_key, external_id, fingerprint, title, description, url, buyer_name, buyer_contact,
             posted_at, last_verified_at, business_model, revenue_mechanism, skill_fit, risk, evidence_quality, analysis)
