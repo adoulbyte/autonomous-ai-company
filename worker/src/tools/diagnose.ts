@@ -52,6 +52,9 @@ try {
       (select count(*)::int from public.invoices where status = 'paid') paid_invoices,
       (select count(*)::int from public.hosted_sites) sites_online,
       (select count(*)::int from public.subscriptions where status = 'active') active_subscriptions`.catch((e) => String(e.message)));
+  show('bounces since the freshness filter (leads created after 2026-11-28 18:30 UTC)', await sql`select count(*)::int contacted,
+      count(*) filter (where l.lost_reason = 'email bounced')::int bounced from public.leads l join public.sources s on s.key = l.source
+      where s.kind = 'directory' and l.stage <> 'qualified' and l.created_at > '2026-11-28T18:30:00Z'`.catch((e) => String(e.message)));
   show('replies by intent (counts only)', await sql`select coalesce(m.classification->>'intent','?') intent, coalesce(m.classification->>'model','?') via, count(*)::int n
       from public.messages m join public.conversations c on c.id = m.conversation_id where m.direction = 'inbound' and c.lead_id is not null and m.classification->>'automated' is null group by 1,2 order by 3 desc`.catch((e) => String(e.message)));
   show('bounces by source and country (counts only)', await sql`select o.source_key, coalesce(o.analysis->>'country','?') country, o.external_id like 'wikidata:%' as via_wikidata,
