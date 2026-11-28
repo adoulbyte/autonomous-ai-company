@@ -43,6 +43,9 @@ function styled(t: Theme, s?: Style): Theme {
   return { ...t, primary: s.primary ?? t.primary, accent: s.accent ?? t.accent, dark: s.dark ?? t.dark, bg: s.background ?? t.bg, text: s.text ?? t.text,
     fonts: [font(s.heading_font, t.fonts[0]), font(s.body_font, t.fonts[1])] };
 }
+/** The trade theme with the client's adjustments (colours, fonts). */
+export const THEME_OF = (key: string, s?: Style): Theme => styled(THEMES[key] ?? THEMES.pro, s);
+
 /** Where each photo of a site is used (photo index → place on the page). */
 export function photoPlaces(n: number): string[] {
   return Array.from({ length: n }, (_, i) => i === 0 ? 'main photo at the top (hero)'

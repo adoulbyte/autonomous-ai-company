@@ -90,6 +90,36 @@ Voici un exemple préparé pour ${name} (commerce fictif pour ce test ; ci-desso
     console.log(`subscription test email sent (sample visual: ${shot ? 'yes' : 'no browser'})`);
     process.exit(0);
   }
+  if (process.env.TEST_MODE === 'video') {
+    // Sample of the "short video" offer, made by the real engine (AI script, real trade photos, brand colours) for a fictitious business.
+    const { AiGateway } = await import('../ai/gateway.js');
+    const { buildShortVideo } = await import('../render/video.js');
+    const kind = process.env.TEST_TRADE || 'shop=bakery';
+    const names: Record<string, string> = { 'shop=bakery': 'Boulangerie du Parc', 'shop=hairdresser': 'Salon Belle Mèche', 'amenity=restaurant': 'Le Petit Comptoir', 'craft=plumber': 'Martin Plomberie' };
+    const name = names[kind] ?? 'Boutique du Centre';
+    const listing = `Entreprise : ${name}\nActivité : ${kind}\nVille : Lyon\nAdresse : 12 rue de la République 69002 Lyon`;
+    const v = await buildShortVideo({ ai: new AiGateway(sql, process.env), env: process.env, listing, facts: { name, city: 'Lyon', address: '12 rue de la République 69002 Lyon' },
+      category: kind, city: 'Lyon', lang: 'fr' });
+    if (!v.video) { console.error('no browser available to render the video'); process.exit(1); }
+    const body = `Bonjour,
+
+Voici un exemple de vidéo courte (format Reels / TikTok, 1080×1920, ${v.script.scenes.length + 2} plans, environ 20 secondes), réalisée automatiquement pour un commerce fictif : ${name}.
+
+Texte proposé pour la publication :
+${v.script.post_text}
+
+La vidéo est muette volontairement : les textes portent le message, et le commerçant ajoute une musique tendance directement dans Instagram ou TikTok au moment de publier.
+
+Photos : ${v.photos.length} photos libres de droits du métier.`;
+    const img = `<div style="margin:6px 0 18px"><img src="cid:video-cover" alt="" width="240" style="display:block;width:240px;border:1px solid #e7e4dd;border-radius:12px"><div style="font-size:12px;color:#6b6f78;margin-top:6px">Première image de la vidéo — la vidéo complète est en pièce jointe.</div></div>`;
+    const html = renderHtml(body, id, { preheader: 'Exemple de vidéo courte', blocks: img });
+    await mail.send({ from: `"${id.sender_name}" <${mail.address}>`, to, subject: `[TEST] Vidéo courte — ${name}`, text: renderText(body, id), html,
+      attachments: [{ filename: 'apercu.jpg', content: v.video.cover, contentType: 'image/jpeg', cid: 'video-cover' }, { filename: `video-${kind.replace(/\W+/g, '-')}.mp4`, content: v.video.mp4, contentType: 'video/mp4' }] });
+    const { mkdirSync, writeFileSync } = await import('node:fs');
+    mkdirSync('preview', { recursive: true }); writeFileSync('preview/video.mp4', v.video.mp4);
+    console.log(`video test email sent (${Math.round(v.video.mp4.length / 1024)} KB, photos: ${v.photos.length})`);
+    process.exit(0);
+  }
   if (process.env.TEST_MODE === 'plain') {
     // Diagnostic: a short plain-text email, no HTML, no link, no button — tells whether content or reputation decides.
     await mail.send({ from: `"${id.sender_name}" <${mail.address}>`, to, subject: 'Petite question',

@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: 'designed (2 sample emails), plain (one short plain-text email) buttons (2 variants with quick-reply buttons) prospect (the real first-contact email), mockup (what a prospect receives after clicking yes) or subscription (monthly pack offer)'
+        description: 'designed (2 sample emails), plain (one short plain-text email) buttons (2 variants with quick-reply buttons) prospect (the real first-contact email), mockup (what a prospect receives after clicking yes), subscription (monthly pack offer) or video (short video sample)'
         default: designed
       trade:
         description: 'for modes mockup and subscription: shop=bakery, shop=hairdresser, amenity=restaurant or craft=plumber'
@@ -23,6 +23,8 @@ jobs:
         with: { node-version: 22, cache: npm, cache-dependency-path: worker/package-lock.json }
       - run: npm ci
         working-directory: worker
+      - name: Video tools (ffmpeg)
+        run: command -v ffmpeg >/dev/null || (sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg)
       - name: Send test emails
         working-directory: worker
         run: npx tsx src/tools/send-test-email.ts

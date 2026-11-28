@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 
 /** Chrome/Chromium already present on the machine (GitHub runners ship Google Chrome); nothing is downloaded. */
-function browserPath(env: NodeJS.ProcessEnv): string | null {
+export function browserPath(env: NodeJS.ProcessEnv): string | null {
   const candidates = [env.CHROME_PATH, '/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/usr/bin/chromium', '/usr/bin/chromium-browser', '/opt/pw-browsers/chromium'];
   return candidates.find((p) => p && existsSync(p)) ?? null;
 }
