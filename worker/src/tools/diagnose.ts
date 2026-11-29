@@ -15,6 +15,11 @@ try {
   show('tasks by type/status', await sql`select type, status, count(*)::int n from public.tasks group by 1,2 order by 1,2`);
   show('sources', await sql`select key, kind, enabled, health, consecutive_failures, left(last_error, 200) last_error, items_found_total, next_run_at from public.sources order by key`);
   show('discovery results (latest per source)', await sql`select distinct on (input->>'source_key') input->>'source_key' src, status, output, finished_at from public.tasks where type = 'discovery.run_source' order by input->>'source_key', created_at desc`.catch((e) => String(e.message)));
+  show('last directory searches', await sql`select finished_at, status, output from public.tasks where type = 'discovery.run_source' and input->>'source_key' = 'osm_businesses'
+      order by created_at desc limit 10`.catch((e) => String(e.message)));
+  show('directory waiting list', await sql`select o.status, o.decision, count(*)::int n from public.opportunities o join public.sources s on s.key = o.source_key
+      where s.kind = 'directory' group by 1,2 order by 3 desc`.catch((e) => String(e.message)));
+  show('comms policy', await sql`select value from public.settings where key = 'comms.policy'`.catch((e) => String(e.message)));
   show('task errors', await sql`select type, status, left(regexp_replace(error, '(:.*$)|([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+)', '', 'g'), 90) err, count(*)::int n from public.tasks where error is not null group by 1,2,3 order by 4 desc limit 15`);
   show('pending task age', await sql`select type, min(created_at) oldest, min(run_after) next_run_after from public.tasks where status = 'pending' group by 1`.catch((e) => String(e.message)));
   show('settings', await sql`select key, value from public.settings where key in ('business.mode','comms.policy','scoring.rules','system.kill_switch','autonomy.policy')`);
