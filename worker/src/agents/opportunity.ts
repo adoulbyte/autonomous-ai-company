@@ -140,8 +140,8 @@ const prospectFromDirectory = async (ctx: Parameters<Handler>[0], key: string, s
     await tx`update public.sources set last_run_at = now(), health = 'healthy', consecutive_failures = 0, last_error = null,
         items_found_total = items_found_total + ${created} where key = ${key}`;
     await logEvent(tx, 'source', key, 'discovery_completed', `${sourceName}: ${found.length} businesses (${enriched} emails found on their websites, ${noMx} without mail server), ${created} new, ${pursued} contacted today, ${kept} kept for the next days`,
-      { found: found.length, enriched, no_mail_server: noMx, created, duplicates, pursued, kept });
-    return { found: found.length, enriched, no_mail_server: noMx, created, duplicates, pursued, kept, city: found[0]?.raw.city ?? null };
+      { found: found.length, enriched, no_mail_server: noMx, created, duplicates, pursued, kept, stale_set_aside: expired });
+    return { found: found.length, enriched, no_mail_server: noMx, created, duplicates, pursued, kept, stale_set_aside: expired, city: found[0]?.raw.city ?? null };
   });
 };
 
