@@ -12,6 +12,8 @@ export interface OutgoingMail {
 export interface IncomingMail {
   uid: number; messageId: string | null; inReplyTo: string | null; references: string[];
   from: string | null; fromName: string | null; to: string | null; subject: string; text: string; date: Date | null;
+  /** Set when the message's headers say it was sent by a machine (auto-reply, out-of-office, bulk). */
+  autoHeader?: string | null;
 }
 export interface MailTransport {
   address: string;
@@ -47,9 +49,12 @@ export function gmailTransport(env: NodeJS.ProcessEnv = process.env): MailTransp
             const p = await simpleParser(msg.source);
             const from = p.from?.value?.[0];
             const refs = Array.isArray(p.references) ? p.references : p.references ? [p.references] : [];
+            const h = (k: string) => String(p.headers.get(k) ?? '').toLowerCase();
+            const autoHeader = (h('auto-submitted') && h('auto-submitted') !== 'no') ? `auto-submitted: ${h('auto-submitted')}`
+              : h('x-autoreply') || h('x-autorespond') ? 'x-autoreply' : /^(auto_reply|bulk|junk)$/.test(h('precedence')) ? `precedence: ${h('precedence')}` : null;
             out.push({ uid: msg.uid, messageId: p.messageId ?? null, inReplyTo: p.inReplyTo ?? null, references: refs,
               from: from?.address?.toLowerCase() ?? null, fromName: from?.name ?? null, to: Array.isArray(p.to) ? null : p.to?.text ?? null,
-              subject: p.subject ?? '(no subject)', text: (p.text ?? '').slice(0, 20000), date: p.date ?? null });
+              subject: p.subject ?? '(no subject)', text: (p.text ?? '').slice(0, 20000), date: p.date ?? null, autoHeader });
             if (out.length >= max) break;
           }
         } finally { lock.release(); }

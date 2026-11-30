@@ -171,7 +171,13 @@ export function classifyAutomated(from: string, subject: string, body: string): 
   const f = from.toLowerCase(); const s = subject.toLowerCase();
   if (/mailer-daemon|postmaster|mail delivery (sub)?system/.test(f) || /(undeliverable|undelivered|delivery status notification|delivery has failed|mail delivery failed|returned mail|non remis|non distribu|échec de (la )?(remise|distribution)|adresse introuvable|address not found)/.test(s)
     || /(adresse introuvable|address not found|user unknown|550[ -]5\.1\.1|mailbox (does not exist|unavailable)|recipient address rejected)/i.test(body.slice(0, 3000))) return 'bounce';
-  if (/(automatic reply|auto(matic)?[- ]?reply|réponse automatique|absence|out of office|en congé|congés)/.test(s) || /^(no-?reply|noreply)@/.test(f) || /\bauto-submitted:\s*auto/i.test(body)) return 'autoreply';
+  if (/(automatic reply|auto(matic)?[- ]?reply|réponse automatique|absence|out of office|en congé|congés|automatisch antwoord|afwezig|resposta automática|accusé de réception|acknowledg(e)?ment|we (have )?received your)/.test(s)
+    || /^(no-?reply|noreply|do-?not-?reply)@/.test(f) || /\bauto-submitted:\s*auto/i.test(body)) return 'autoreply';
+  // Acknowledgements sent by a machine ("thank you for your mail… we cannot answer every message personally…").
+  const b = body.slice(0, 2500).toLowerCase();
+  const thanks = /(thank(s| you) for (your|the) (e-?mail|mail|message)|merci (pour|de) votre (e-?mail|mail|message|courriel)|dank voor (uw|je) (e-?mail|mail|bericht)|obrigad[oa] pel[ao] (sua |seu )?(e-?mail|mensagem))/.test(b);
+  const machine = /(automatic|automated|automatique|automatisch|auto-?reply|do not reply|ne pas répondre|niet beantwoorden|cannot (answer|respond to) (all|every)|ne pouvons pas répondre à (tous|chaque)|checking this (mail|e-?mail)?\s*(account|box|inbox)|this (mailbox|inbox|address) is (not )?(monitored|checked)|out of (the )?office|en dehors du bureau|ticket (number|#)|numéro de ticket|we will (get back|respond|reply) (to you )?(within|as soon)|nous vous répondrons (dans les|dès que))/.test(b);
+  if (thanks && machine) return 'autoreply';
   return null;
 }
 
@@ -193,7 +199,8 @@ export const triageMessage: Handler = async (ctx) => {
   const injection = detectInjection(`${m.subject ?? ''}\n${m.body}`);
   const profile = await getSetting<{ disclosure: string }>(ctx.sql, 'business.profile', {} as never);
   // Automated messages (bounces, out-of-office) are never treated as a client reply and never answered.
-  const auto = classifyAutomated(String(m.from_addr ?? ''), String(m.subject ?? ''), String(m.body ?? ''));
+  // Mail headers saying "sent by a machine" are the most reliable signal; the content rules catch the rest.
+  const auto = classifyAutomated(String(m.from_addr ?? ''), String(m.subject ?? ''), String(m.body ?? '')) ?? (ctx.task.input.auto_header ? 'autoreply' : null);
   if (auto) return finish(ctx, async (tx) => {
     await tx`update public.messages set classification = ${tx.json({ category: 'other', intent: 'not_applicable', priority: 'low', summary: auto === 'bounce' ? 'Delivery failure (address does not exist)' : 'Automatic reply (out of office)', automated: auto } as never)} where id = ${id}`;
     if (auto === 'bounce' && m.lead_id) {
@@ -227,6 +234,8 @@ export const triageMessage: Handler = async (ctx) => {
     ? { model: 'rule:interested-button', data: { category: 'prospect_reply', intent: 'positive', priority: 'high', summary: 'Quote request sent with the "interested" button', reply_draft: null } as z.infer<typeof TriageSchema> }
     : await ctx.ai.generate({ roleKey: 'communications', taskId: ctx.task.id, tier: 'fast', allowDowngrade: true, schema: TriageSchema,
     messages: [{ role: 'user', content: `Classify this inbound message and, if a reply is appropriate, draft a short honest reply ending with "${profile.disclosure}".
+An automatic message (acknowledgement of receipt, out-of-office, ticket confirmation, generic information sent to everyone) is category "other", intent "not_applicable", reply_draft null.
+intent "positive" ONLY when a person clearly says yes / asks to see the mockup or to go ahead.
 Return JSON {category, intent, priority, summary, reply_draft|null}.\n\n${untrusted('inbound-message', `Subject: ${m.subject ?? ''}\nFrom: ${m.from_addr ?? ''}\n\n${m.body}`, 6000)}` }],
     maxTokens: 900 });
   const d = res.data;

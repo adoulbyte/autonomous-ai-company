@@ -356,3 +356,15 @@ describe('prospect quality and timing (lessons from published cold-email studies
     expect(await auditWebsite('https://www.facebook.com/salon', site({}))).toEqual([]);   // not their own site
   });
 });
+
+describe('automatic acknowledgements are never taken for a prospect reply', () => {
+  it('recognises an acknowledgement by its content, in several languages', async () => {
+    const { classifyAutomated } = await import('../src/agents/sales.js');
+    const w139 = 'Dank voor uw mail!\nThank you for your mail!\n\nWe’re checking this mail account regularly, however since we are such a small team we, unfortunately, cannot answer all messages personally.';
+    expect(classifyAutomated('info@w139.example', 'Re: Votre site', w139)).toBe('autoreply');
+    expect(classifyAutomated('contact@x.fr', 'Re: votre site', 'Merci pour votre message. Ceci est une réponse automatique, nous vous répondrons dans les 48 h.')).toBe('autoreply');
+    expect(classifyAutomated('contact@x.fr', 'Accusé de réception', 'Bonjour')).toBe('autoreply');
+    // A real person thanking us is NOT an automatic reply.
+    expect(classifyAutomated('salon@x.fr', 'Re: votre site', 'Merci pour votre message, oui je veux bien voir la maquette.')).toBeNull();
+  });
+});

@@ -133,7 +133,7 @@ export const pollInbox: Handler = async (ctx) => {
           values (${conv!.id}, 'inbound', 'received', ${m.from}, ${box}, ${m.subject}, ${m.text || '(empty)'}, ${m.messageId}, ${m.inReplyTo}) returning id`;
       await tx`update public.conversations set updated_at = now(), status = 'open' where id = ${conv!.id}`;
       await enqueue(tx, { type: 'comms.triage', key: `comms.triage:${msg.id}`, role: 'communications', entityType: 'message', entityId: msg.id,
-        input: { message_id: msg.id }, priority: 80, title: `Triage email from ${m.from}` });
+        input: { message_id: msg.id, auto_header: m.autoHeader ?? null }, priority: 80, title: `Triage email from ${m.from}` });
       imported++;
     }
     await tx`update public.mailbox_state set last_uid = ${maxUid}, last_poll_at = now(), last_error = null where mailbox = ${box}`;
