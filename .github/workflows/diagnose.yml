@@ -9,7 +9,7 @@ permissions: { contents: read }
 jobs:
   diagnose:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -36,10 +36,12 @@ jobs:
       - name: Command center reachability (status codes only, the address is never printed)
         run: |
           NAME=$(grep -E '^name *=' web/wrangler.toml | head -1 | sed -E 's/^name *= *"?([^"]+)"?/\1/')
-          SUB=$(curl -s -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain" | sed -nE 's/.*"subdomain":"([^"]+)".*/\1/p')
+          RESP=$(curl -s -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain")
+          SUB=$(echo "$RESP" | jq -r '.result.subdomain // empty')
+          [ -z "$SUB" ] && echo "subdomain lookup: success=$(echo "$RESP" | jq -r '.success') errors=$(echo "$RESP" | jq -c '[.errors[]?.code]')"
           if [ -z "$SUB" ]; then echo "command center: could not read the workers.dev subdomain"; else
             for path in / /login; do echo "command center $path: $(curl -s -o /dev/null -w '%{http_code} in %{time_total}s' --max-time 20 "https://$NAME.$SUB.workers.dev$path")"; done
-            echo "workers.dev subdomain enabled for the app: $(curl -s -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/scripts/$NAME/subdomain" | sed -nE 's/.*"enabled":(true|false).*/\1/p')"
+            echo "workers.dev subdomain enabled for the app: $(curl -s -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/scripts/$NAME/subdomain" | jq -r '.result.enabled // "unknown"')"
           fi
           echo "database API (Supabase): $(curl -s -o /dev/null -w '%{http_code} in %{time_total}s' --max-time 20 -H "apikey: $ANON" "$SUPABASE_URL/rest/v1/")"
           echo "login service (Supabase auth): $(curl -s -o /dev/null -w '%{http_code} in %{time_total}s' --max-time 20 -H "apikey: $ANON" "$SUPABASE_URL/auth/v1/health")"
