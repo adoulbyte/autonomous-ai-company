@@ -265,7 +265,7 @@ Return JSON {category, intent, priority, summary, reply_draft|null}.\n\n${untrus
         await tx`update public.leads set stage = 'proposal', next_follow_up_at = now() + interval '30 days',
             quote = coalesce(quote, '{}'::jsonb) || ${tx.json({ later_at: new Date().toISOString() } as never)} where id = ${m.lead_id} and stage in ('proposal','negotiating','engaged')`;
         await logEvent(tx, 'lead', String(m.lead_id), 'proposal_later', 'The prospect will decide later: reminder in 30 days');
-      } else if (needsMockup && d.intent !== 'negative') {
+      } else if (needsMockup && (d.intent === 'positive' || interested)) {   // a clear yes (or the button): anything else goes to the sales agent, who answers
         // A prospect who said yes to the free preview: build the personalised mockup and send it with the quote and the brochure.
         await enqueue(tx, { type: 'lead.mockup', key: `mockup:${m.lead_id}`, role: 'specialist_worker', entityType: 'lead', entityId: String(m.lead_id),
           input: { lead_id: m.lead_id, message_id: id }, priority: 83, title: `Free preview: ${String(m.subject ?? '').slice(0, 70)}`, timeoutSeconds: 420 });

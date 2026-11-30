@@ -3,6 +3,7 @@ import { finish } from './context.js';
 import { getSetting, logEvent, type Sql } from '../db.js';
 import { enqueue } from '../queue.js';
 import { prospectCta } from '../email/cta.js';
+import { dailyProspectCap, type ProspectingPolicy } from './opportunity.js';
 import { getCatalog } from './pricing.js';
 import { LOGO_CID, logoAttachment, renderHtml, renderText, type Identity } from '../email/template.js';
 import { scrubSecrets } from '../sanitize.js';
@@ -52,6 +53,11 @@ export const sendOutbox: Handler = async (ctx) => {
   let sent = 0, failed = 0, sentOutreach = 0;
   const pacing = ctx.env.GITHUB_ACTIONS === 'true';
   const window = await getSetting<SendWindow>(ctx.sql, 'prospecting.send_window', DEFAULT_WINDOW);
+  const warmPolicy = await getSetting<ProspectingPolicy | null>(ctx.sql, 'prospecting.policy', null);
+  const warmCap = warmPolicy ? dailyProspectCap(warmPolicy) : Infinity;
+  const [{ n: firstSentToday }] = await ctx.sql`select count(*)::int as n from public.messages where direction = 'outbound' and status = 'sent'
+      and idempotency_key like 'outreach:%' and sent_at >= date_trunc('day', now())`;
+  let firstToday = Number(firstSentToday);
   // Stop well before the task's own time limit: what is not sent now is sent at the next cycle (nothing is lost).
   const deadline = Date.now() + Math.max(30, Number(ctx.task.timeout_seconds ?? 180) - 30) * 1000;
   for (const m of queue) {
@@ -66,6 +72,8 @@ export const sendOutbox: Handler = async (ctx) => {
       const prospecting = /^(outreach|followup):/.test(String(m.idempotency_key ?? ''));
       // Prospecting emails go out on weekday mornings, in the recipient's own time zone (when replies are most likely).
       if (prospecting && pacing && !inSendWindow(String(m.country ?? 'FR'), String(m.city ?? ''), window)) continue;
+      // Mailbox warm-up: first emails are capped per day at SENDING time too (prospects prepared on a weekend do not all go out on Monday).
+      if (/^outreach:/.test(String(m.idempotency_key ?? '')) && firstToday >= warmCap) continue;
       if (prospecting && sentOutreach >= 5) continue;   // at most 5 prospecting emails per run; the rest go next cycle (checked BEFORE waiting)
       if (prospecting && sentOutreach > 0 && pacing) {
         const wait = 25000 + Math.random() * 35000;   // human-like pace
@@ -82,6 +90,7 @@ export const sendOutbox: Handler = async (ctx) => {
         text: renderText(m.body, id), html, inReplyTo: m.in_reply_to ?? refs.at(-1) ?? null, references: refs,
         attachments: prospecting ? attachments : (logo ? [...attachments, logo] : attachments) });
       if (prospecting) sentOutreach++;
+      if (/^outreach:/.test(String(m.idempotency_key ?? ''))) firstToday++;
       await ctx.sql.begin(async (tx) => {
         await tx`select set_config('app.actor', 'agent:mail_clerk', true)`;
         await tx`update public.messages set status = 'sent', sent_at = now(), email_message_id = ${r.messageId}, from_addr = ${ctx.mail!.address}, send_attempts = send_attempts + 1 where id = ${m.id}`;
