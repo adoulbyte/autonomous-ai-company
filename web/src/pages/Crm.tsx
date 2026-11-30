@@ -104,7 +104,7 @@ export function LeadDetail() {
         <Card title="Historique"><Table rows={data.history} cols={[{ key: 'at', label: 'Quand', render: (r) => dt(r.at) }, { key: 'from_stage', label: 'De', render: (r) => r.from_stage ? <StageBadge s={r.from_stage} /> : '—' }, { key: 'to_stage', label: 'Vers', render: (r) => <StageBadge s={r.to_stage} /> }, { key: 'actor', label: 'Par', render: (r) => r.actor.startsWith('owner') ? 'vous' : 'agents' }]} /></Card>
       </div>
       {data.convs.map((c) => <Conversation key={c.id} conversationId={c.id} title={c.subject} leadId={l.id} />)}
-      {!data.convs.length && <Card pad><Empty title="Pas encore d’échange">Le premier e-mail est rédigé et envoyé automatiquement au prochain cycle.</Empty></Card>}
+      {!data.convs.length && <Card pad><Empty title="Pas encore d’échange">Le premier e-mail est rédigé automatiquement, puis envoyé au prochain créneau (lun.–ven. 8 h–13 h, heure du prospect).</Empty></Card>}
       <NotesPanel entityType="lead" entityId={l.id} />
       {projectOpen && <CreateProject lead={l} onClose={() => { setProjectOpen(false); reload(); }} />}
     </div>

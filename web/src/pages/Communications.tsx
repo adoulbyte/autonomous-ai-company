@@ -5,8 +5,12 @@ import { useData } from '../lib/hooks';
 import { ago, dt } from '../lib/format';
 import { ActionButton, Badge, Card, Empty, ErrorBox, PageHead, Table, Tabs } from '../components/ui';
 
-const STATUS_FR: Record<string, string> = { draft: 'Brouillon', awaiting_approval: 'En validation', approved: 'Envoi au prochain cycle', sent: 'Envoyé', received: 'Reçu',
+const STATUS_FR: Record<string, string> = { draft: 'Brouillon', awaiting_approval: 'En validation', approved: 'Part au prochain cycle (≤ 20 min)', sent: 'Envoyé', received: 'Reçu',
   rejected: 'Refusé', failed: 'Échec d’envoi', cancelled: 'Annulé' };
+/** What the user sees for a message: prospecting emails wait for the next weekday morning slot (8:00-13:00, recipient's time). */
+const isProspecting = (m: Row) => /^(outreach|followup):/.test(String(m.idempotency_key ?? ''));
+const statusLabel = (m: Row) => m.status === 'approved' && isProspecting(m)
+  ? 'Prêt — part au prochain créneau (lun.–ven. 8 h–13 h, heure du prospect)' : (STATUS_FR[m.status] ?? m.status);
 const statusTone = (s: string) => (s === 'sent' ? 'ok' : s === 'failed' || s === 'rejected' ? 'bad' : s === 'received' ? 'info' : '');
 const isAuto = (m: Row) => !!m.classification?.automated;
 const autoLabel = (m: Row) => (m.classification?.automated === 'bounce' ? 'Adresse introuvable (rebond)' : 'Réponse automatique');
@@ -26,7 +30,7 @@ export function Conversation({ conversationId, title, onRead }: { conversationId
         <div key={m.id} className="card-pad" style={{ borderBottom: '1px solid var(--border)', background: m.direction === 'inbound' ? 'var(--surface-2)' : undefined }}>
           <div className="spread"><div className="row">
             <Badge value={m.direction === 'inbound' ? (isAuto(m) ? autoLabel(m) : 'Réponse reçue') : 'Envoyé par les agents'} tone={m.direction === 'inbound' && !isAuto(m) ? 'info' : ''} />
-            {m.direction === 'outbound' && <Badge value={STATUS_FR[m.status] ?? m.status} tone={statusTone(m.status)} />}
+            {m.direction === 'outbound' && <Badge value={statusLabel(m)} tone={statusTone(m.status)} />}
             {m.injection_suspected && <Badge value="contenu suspect" tone="bad" />}
             <span className="small muted">{m.direction === 'inbound' ? `de ${m.from_addr ?? '—'}` : `à ${m.to_addr ?? '—'}`}</span></div>
             <span className="small muted">{dt(m.sent_at ?? m.created_at)}</span></div>
@@ -73,7 +77,7 @@ export function Communications() {
         { key: 'who', label: 'De / À', render: (r) => <span className="small">{r.direction === 'inbound' ? r.from_addr : r.to_addr}</span> },
         { key: 'status', label: 'Statut', render: (r) => r.direction === 'inbound'
           ? (isAuto(r) ? <Badge value={autoLabel(r)} /> : r.read_at ? <Badge value="Lu" /> : <Badge value="Nouveau" tone="accent" />)
-          : <Badge value={STATUS_FR[r.status] ?? r.status} tone={statusTone(r.status)} /> },
+          : <Badge value={statusLabel(r)} tone={statusTone(r.status)} /> },
         { key: 'link', label: 'Fiche', render: (r) => r.conversations?.lead_id ? <Link className="link" to={`/crm/leads/${r.conversations.lead_id}`} onClick={(e) => e.stopPropagation()}>prospect</Link> : r.conversations?.project_id ? <Link className="link" to={`/projects/${r.conversations.project_id}`} onClick={(e) => e.stopPropagation()}>projet</Link> : '—' },
         { key: 'created_at', label: 'Quand', render: (r) => <span className="small muted">{ago(r.sent_at ?? r.created_at)}</span> }]}
         empty={<Empty title={tab === 'replies' ? 'Aucune réponse de prospect pour l’instant' : tab === 'queue' ? 'Rien en attente : tout est parti' : 'Aucun message'}>
