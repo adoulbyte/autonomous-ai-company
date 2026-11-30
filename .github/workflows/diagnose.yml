@@ -33,3 +33,18 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      - name: Command center reachability (status codes only, the address is never printed)
+        run: |
+          NAME=$(grep -E '^name *=' web/wrangler.toml | head -1 | sed -E 's/^name *= *"?([^"]+)"?/\1/')
+          SUB=$(curl -s -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain" | sed -nE 's/.*"subdomain":"([^"]+)".*/\1/p')
+          if [ -z "$SUB" ]; then echo "command center: could not read the workers.dev subdomain"; else
+            for path in / /login; do echo "command center $path: $(curl -s -o /dev/null -w '%{http_code} in %{time_total}s' --max-time 20 "https://$NAME.$SUB.workers.dev$path")"; done
+            echo "workers.dev subdomain enabled for the app: $(curl -s -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/scripts/$NAME/subdomain" | sed -nE 's/.*"enabled":(true|false).*/\1/p')"
+          fi
+          echo "database API (Supabase): $(curl -s -o /dev/null -w '%{http_code} in %{time_total}s' --max-time 20 -H "apikey: $ANON" "$SUPABASE_URL/rest/v1/")"
+          echo "login service (Supabase auth): $(curl -s -o /dev/null -w '%{http_code} in %{time_total}s' --max-time 20 -H "apikey: $ANON" "$SUPABASE_URL/auth/v1/health")"
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
+          ANON: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
