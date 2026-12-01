@@ -20,6 +20,15 @@ try {
   show('directory waiting list', await sql`select o.status, o.decision, count(*)::int n from public.opportunities o join public.sources s on s.key = o.source_key
       where s.kind = 'directory' group by 1,2 order by 3 desc`.catch((e) => String(e.message)));
   show('comms policy', await sql`select value from public.settings where key = 'comms.policy'`.catch((e) => String(e.message)));
+  show('mockup failures by cause', await sql`select t.created_at, t.attempts, case when t.error ~* 'quality bar' then 'review score too low' when t.error ~* 'static checks' then 'static checks'
+      when t.error ~* 'timed out|timeout' then 'timeout' when t.error ~* 'no AI model|unavailable|rate|quota|429' then 'AI providers unavailable' when t.error ~* 'not found' then 'lead/message not found'
+      when t.error ~* 'zod|schema|json|parse|invalid' then 'AI answer invalid (format)' else 'other: ' || left(regexp_replace(t.error, '[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+', '<email>', 'g'), 60) end cause,
+      l.stage, (select m.classification->>'model' from public.messages m where m.id::text = t.input->>'message_id') triggered_by, (select m.classification->>'intent' from public.messages m where m.id::text = t.input->>'message_id') intent
+      from public.tasks t left join public.leads l on l.id::text = t.input->>'lead_id' where t.type = 'lead.mockup' order by t.created_at desc limit 10`.catch((e) => String(e.message)));
+  show('bounces by day (first emails)', await sql`select date_trunc('day', m.sent_at)::date d, count(*)::int sent, count(*) filter (where l.lost_reason = 'email bounced')::int bounced,
+      count(*) filter (where o.external_id like 'wikidata:%')::int via_wikidata, count(*) filter (where o.external_id like 'osm:%')::int via_osm
+      from public.messages m join public.conversations c on c.id = m.conversation_id join public.leads l on l.id = c.lead_id join public.opportunities o on o.id = l.opportunity_id
+      where m.direction = 'outbound' and m.status = 'sent' and m.idempotency_key like 'outreach:%' group by 1 order by 1 desc limit 7`.catch((e) => String(e.message)));
   show('task errors', await sql`select type, status, left(regexp_replace(error, '(:.*$)|([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+)', '', 'g'), 90) err, count(*)::int n from public.tasks where error is not null group by 1,2,3 order by 4 desc limit 15`);
   show('pending task age', await sql`select type, min(created_at) oldest, min(run_after) next_run_after from public.tasks where status = 'pending' group by 1`.catch((e) => String(e.message)));
   show('settings', await sql`select key, value from public.settings where key in ('business.mode','comms.policy','scoring.rules','system.kill_switch','autonomy.policy')`);
