@@ -135,7 +135,7 @@ export async function wikidataBusinesses(lat: number, lon: number, language: str
 export const AREA_OFFSETS: [number, number][] = [[0, 0], [0.022, 0], [-0.022, 0], [0, 0.032], [0, -0.032]];
 
 // The main server refuses connections from GitHub's machines since late November 2026: the public mirror that answers goes first.
-export const OVERPASS_HOSTS = ['maps.mail.ru/osm/tools/overpass', 'overpass-api.de', 'overpass.kumi.systems', 'overpass.private.coffee'];
+export const OVERPASS_HOSTS = ['maps.mail.ru/osm/tools/overpass', 'overpass-api.de'];   // kumi / private.coffee: no answer from GitHub (timeouts) — removed to keep the time budget
 
 interface OsmEl { type: string; id: number; tags?: Record<string, string>; timestamp?: string }
 
@@ -212,7 +212,7 @@ export const osmBusinesses: Connector = async ({ config, maxItems, fetchFn }) =>
   const r = Number(config.radius_m ?? 1500);
   // Small areas keep each Overpass query light (the public servers reject heavy queries when busy).
   let elements: OsmEl[] | null = null; const errors: string[] = [];
-  const q = `[out:json][timeout:25];(nwr(around:${r},${lat},${lon})["email"]["name"];nwr(around:${r},${lat},${lon})["contact:email"]["name"];nwr(around:${r},${lat},${lon})["website"]["name"]["shop"];nwr(around:${r},${lat},${lon})["website"]["name"]["craft"];nwr(around:${r},${lat},${lon})["website"]["name"]["amenity"~"restaurant|cafe|bar|fast_food|pub|dentist|doctors|veterinary|driving_school"];);out meta 400;`;
+  const q = `[out:json][timeout:70];(nwr(around:${r},${lat},${lon})["email"]["name"];nwr(around:${r},${lat},${lon})["contact:email"]["name"];nwr(around:${r},${lat},${lon})["website"]["name"]["shop"];nwr(around:${r},${lat},${lon})["website"]["name"]["craft"];nwr(around:${r},${lat},${lon})["website"]["name"]["amenity"~"restaurant|cafe|bar|fast_food|pub|dentist|doctors|veterinary|driving_school"];);out meta 400;`;
   for (const host of OVERPASS_HOSTS) {
     try { elements = (await getJson<{ elements: OsmEl[] }>(`https://${host}/api/interpreter?data=${encodeURIComponent(q)}`, { fetchFn })).elements ?? []; break; }
     catch (e) { errors.push((e as Error).message.slice(0, 160)); }
