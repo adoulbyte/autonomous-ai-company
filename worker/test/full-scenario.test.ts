@@ -297,19 +297,28 @@ describe('safety nets', () => {
     expect(t.attempts).toBe(0);
   });
 
-  it('a prospect who said yes always gets an answer, even if the mockup keeps failing', async () => {
+  it('a prospect who said yes always gets an answer, even if the mockup keeps failing (never for an automatic reply)', async () => {
     const { enqueue } = await import('../src/queue.js');
-    const [l] = await sql`insert into public.leads(title, source, stage) values ('Mockup failing', 'test', 'engaged') returning id`;
-    const kill = async (key: string) => {
-      const t = await enqueue(sql, { type: 'lead.mockup', key, role: 'specialist_worker', entityType: 'lead', entityId: String(l.id), input: { lead_id: l.id, message_id: null } });
+    const setup = async (title: string, classification: Record<string, unknown>) => {
+      const [l] = await sql`insert into public.leads(title, source, stage) values (${title}, 'test', 'engaged') returning id`;
+      const [c] = await sql`insert into public.conversations(lead_id, channel, subject) values (${l.id}, 'email', 'x') returning id`;
+      const [m] = await sql`insert into public.messages(conversation_id, direction, status, body, classification) values (${c.id}, 'inbound', 'received', 'x', ${sql.json(classification as never)}) returning id`;
+      return { lead: String(l.id), msg: String(m.id) };
+    };
+    const kill = async (lead: string, msg: string, key: string) => {
+      const t = await enqueue(sql, { type: 'lead.mockup', key, role: 'specialist_worker', entityType: 'lead', entityId: lead, input: { lead_id: lead, message_id: msg } });
       await sql`update public.tasks set status = 'dead', created_at = now() - interval '1 day' where id = ${t}`;
     };
-    await kill(`mockup:${l.id}`);
+    const yes = await setup('Real yes', { intent: 'positive', category: 'prospect_reply' });
+    const auto = await setup('Auto reply', { intent: 'not_applicable', category: 'other', automated: 'autoreply' });
+    await kill(yes.lead, yes.msg, `mockup:${yes.lead}`); await kill(auto.lead, auto.msg, `mockup:${auto.lead}`);
     await scheduleDueWork(sql, new Date(), 'mk1');
-    expect((await sql`select count(*)::int n from public.tasks where type = 'lead.mockup' and entity_id::text = ${String(l.id)} and status = 'pending'`)[0].n).toBe(1);
-    await sql`update public.tasks set status = 'dead', created_at = now() - interval '1 day' where type = 'lead.mockup' and entity_id::text = ${String(l.id)}`;
-    await sql`update public.tasks set input = jsonb_build_object('lead_id', ${String(l.id)}::text, 'message_id', gen_random_uuid()) where type = 'lead.mockup' and entity_id::text = ${String(l.id)}`;
+    const pending = async (lead: string, type: string) => (await sql`select count(*)::int n from public.tasks where type = ${type} and entity_id::text = ${lead} and status = 'pending'`)[0].n;
+    expect(await pending(yes.lead, 'lead.mockup')).toBe(1);    // the real yes: a new attempt
+    expect(await pending(auto.lead, 'lead.mockup')).toBe(0);   // the automatic reply: nothing
+    await sql`update public.tasks set status = 'dead', created_at = now() - interval '1 day' where type = 'lead.mockup' and entity_id::text = ${yes.lead}`;
     await scheduleDueWork(sql, new Date(), 'mk2');
-    expect((await sql`select count(*)::int n from public.tasks where type = 'lead.respond' and entity_id::text = ${String(l.id)}`)[0].n).toBe(1);
+    expect((await sql`select count(*)::int n from public.tasks where type = 'lead.respond' and entity_id::text = ${yes.lead}`)[0].n).toBe(1);
+    expect((await sql`select count(*)::int n from public.tasks where type = 'lead.respond' and entity_id::text = ${auto.lead}`)[0].n).toBe(0);
   });
 });

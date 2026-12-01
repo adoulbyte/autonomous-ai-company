@@ -134,7 +134,8 @@ export async function wikidataBusinesses(lat: number, lon: number, language: str
 /** City centre + four neighbourhoods around it (~2.5 km away). */
 export const AREA_OFFSETS: [number, number][] = [[0, 0], [0.022, 0], [-0.022, 0], [0, 0.032], [0, -0.032]];
 
-export const OVERPASS_HOSTS = ['overpass-api.de', 'overpass.kumi.systems', 'overpass.private.coffee'];
+// The main server refuses connections from GitHub's machines since late November 2026: the public mirror that answers goes first.
+export const OVERPASS_HOSTS = ['maps.mail.ru/osm/tools/overpass', 'overpass-api.de', 'overpass.kumi.systems', 'overpass.private.coffee'];
 
 interface OsmEl { type: string; id: number; tags?: Record<string, string>; timestamp?: string }
 

@@ -102,6 +102,9 @@ export async function scheduleDueWork(sql: Sql, now = new Date(), runId = String
   const noMockup = await sql`select l.id, l.title, count(t.id)::int as dead, (array_agg(t.input->>'message_id' order by t.created_at desc))[1] as message_id
       from public.leads l join public.tasks t on t.entity_id::text = l.id::text and t.type = 'lead.mockup'
       where l.stage in ('contacted','engaged') and coalesce(l.quote->>'mockup_sent_at', '') = ''
+        -- only a real "yes" (positive reply or the button): a mockup started by an automatic reply is never retried
+        and exists (select 1 from public.messages m where m.id::text = t.input->>'message_id' and coalesce(m.classification->>'automated', '') = ''
+          and (m.classification->>'intent' = 'positive' or m.classification->>'model' = 'rule:interested-button'))
       group by l.id, l.title having bool_and(t.status = 'dead') and max(t.created_at) < now() - interval '6 hours'`;
   for (const l of noMockup) {
     if (Number(l.dead) < 2) await safeEnqueue(sql, { type: 'lead.mockup', key: `mockup:${l.id}:retry${l.dead}`, role: 'specialist_worker', entityType: 'lead', entityId: String(l.id),
