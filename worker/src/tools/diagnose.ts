@@ -29,6 +29,18 @@ try {
       count(*) filter (where o.external_id like 'wikidata:%')::int via_wikidata, count(*) filter (where o.external_id like 'osm:%')::int via_osm
       from public.messages m join public.conversations c on c.id = m.conversation_id join public.leads l on l.id = c.lead_id join public.opportunities o on o.id = l.opportunity_id
       where m.direction = 'outbound' and m.status = 'sent' and m.idempotency_key like 'outreach:%' group by 1 order by 1 desc limit 7`.catch((e) => String(e.message)));
+  show('replies by trade / country / offer (counts only)', await sql`select coalesce(o.analysis->>'category','?') trade, coalesce(o.analysis->>'country','?') country,
+      case when (o.analysis->>'redesign')::boolean then 'site défaillant' when o.analysis->>'need' = 'website' then 'sans site' else 'marketing' end offer,
+      count(distinct l.id)::int contacted,
+      count(distinct l.id) filter (where exists (select 1 from public.messages m join public.conversations c on c.id = m.conversation_id where c.lead_id = l.id and m.direction = 'inbound'
+        and coalesce(m.classification->>'automated','') = '' and m.classification->>'intent' not in ('unsubscribe')))::int human_replies,
+      count(distinct l.id) filter (where l.lost_reason = 'unsubscribed')::int stop,
+      count(distinct l.id) filter (where l.stage in ('proposal','negotiating','won'))::int mockup_or_more
+      from public.leads l join public.opportunities o on o.id = l.opportunity_id join public.sources s on s.key = l.source
+      where s.kind = 'directory' and l.stage <> 'qualified' group by 1,2,3 having count(distinct l.id) >= 3 order by 4 desc limit 25`.catch((e) => String(e.message)));
+  show('reply intents (non-automatic, counts only)', await sql`select coalesce(m.classification->>'category','?') category, coalesce(m.classification->>'intent','?') intent, count(*)::int n
+      from public.messages m join public.conversations c on c.id = m.conversation_id where m.direction = 'inbound' and c.lead_id is not null and coalesce(m.classification->>'automated','') = ''
+      group by 1,2 order by 3 desc`.catch((e) => String(e.message)));
   show('task errors', await sql`select type, status, left(regexp_replace(error, '(:.*$)|([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+)', '', 'g'), 90) err, count(*)::int n from public.tasks where error is not null group by 1,2,3 order by 4 desc limit 15`);
   show('pending task age', await sql`select type, min(created_at) oldest, min(run_after) next_run_after from public.tasks where status = 'pending' group by 1`.catch((e) => String(e.message)));
   show('settings', await sql`select key, value from public.settings where key in ('business.mode','comms.policy','scoring.rules','system.kill_switch','autonomy.policy')`);
