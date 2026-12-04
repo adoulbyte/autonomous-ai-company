@@ -135,9 +135,16 @@ ${untrusted(isProspect ? 'business-listing' : 'client-request', String(evidence[
     res = await ctx.ai.generate({ roleKey: 'sales_agent', taskId: ctx.task.id, tier: 'standard', schema: OutreachSchema, maxTokens: 900, temperature: 0.3,
       messages: [{ role: 'user', content: `${basePrompt}\n\nA reviewer rejected your previous draft. Fix every issue:\n${review.data.issues.map((i) => `- ${i}`).join('\n')}\n\nPrevious draft:\n${res.data.body}` }] });
   }
+  // Compliance / anti-spam gate: the writer is told exactly what was refused and fixes it (twice at most) before giving up.
+  const check = (r: typeof res) => [...outreachViolations(`${r.data.body.trim()}\n${profile.disclosure}`, profile.disclosure),
+    ...(isProspect ? spamSignals(r.data.subject, r.data.body.trim()) : [])];
+  let violations = check(res);
+  for (let fix = 0; fix < 2 && violations.length; fix++) {
+    res = await ctx.ai.generate({ roleKey: 'sales_agent', taskId: ctx.task.id, tier: 'standard', schema: OutreachSchema, maxTokens: 900, temperature: 0.3,
+      messages: [{ role: 'user', content: `${basePrompt}\n\nYour previous draft was refused by the anti-spam check. Keep the same content and fix ONLY these problems:\n${violations.map((v) => `- ${v}`).join('\n')}\nThe subject must be short (max 7 words), natural, with no promotional words, symbols or capitals.\n\nPrevious subject: ${res.data.subject}\nPrevious draft:\n${res.data.body}` }] });
+    violations = check(res);
+  }
   const body = res.data.body.trim();   // signature + AI disclosure are appended by the email template
-  const violations = outreachViolations(`${body}\n${profile.disclosure}`, profile.disclosure);
-  if (isProspect) violations.push(...spamSignals(res.data.subject, body));
   if (violations.length) throw new Error(`draft rejected by compliance gate: ${violations.join('; ')}`); // retryable: new draft
   const to = lead.contact_email ?? lead.contact_handle ?? lead.opp_url;
 
