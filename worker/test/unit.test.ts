@@ -368,3 +368,11 @@ describe('automatic acknowledgements are never taken for a prospect reply', () =
     expect(classifyAutomated('salon@x.fr', 'Re: votre site', 'Merci pour votre message, oui je veux bien voir la maquette.')).toBeNull();
   });
 });
+
+describe('anti-spam check on subjects', () => {
+  it('does not take a business name registered in capitals for shouting', async () => {
+    const { spamSignals } = await import('../src/agents/sales.js');
+    expect(spamSignals('Une idée pour BOULANGERIE MARTIN', 'Bonjour', 'BOULANGERIE MARTIN')).toEqual([]);
+    expect(spamSignals('URGENT pour votre commerce', 'Bonjour', 'Boulangerie Martin')).not.toEqual([]);
+  });
+});

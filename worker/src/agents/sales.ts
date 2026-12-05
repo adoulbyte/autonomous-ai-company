@@ -28,10 +28,13 @@ const FORBIDDEN = [
   /\baward[- ]winning\b/i, /\btrusted by\b/i, /\blimited time\b/i, /\bact now\b/i,
 ];
 /** Classic spam-filter triggers in a cold email (subject words, links, shouting). */
-export function spamSignals(subject: string, body: string): string[] {
+export function spamSignals(subject: string, body: string, businessName = ''): string[] {
   const v: string[] = [];
+  // The business's own name may be registered in capitals ("BOULANGERIE MARTIN"): it is not "shouting".
+  const words = businessName.split(/\s+/).filter((w) => w.length >= 2).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  const subjectWithoutName = words.length ? subject.replace(new RegExp(`\\b(${words.join('|')})\\b`, 'gi'), '') : subject;
   if (/\b(free|gratuit|gratuite|offert|offerte|gratis|promo|discount|urgent|winner|100 ?%)\b|[€$%!]/i.test(subject)) v.push('spam-trigger word or symbol in the subject');
-  if (subject.length > 70 || /[A-Z]{5,}/.test(subject)) v.push('subject too long or shouting');
+  if (subject.length > 70 || /[A-Z]{5,}/.test(subjectWithoutName)) v.push('subject too long or shouting');
   if (/https?:\/\/|www\./i.test(body)) v.push('links in a first-contact email');
   if ((body.match(/!/g) ?? []).length > 1) v.push('exclamation marks');
   return v;
@@ -45,7 +48,7 @@ export function outreachViolations(body: string, disclosure: string): string[] {
 
 export const draftOutreach: Handler = async (ctx) => {
   const leadId = String(ctx.task.input.lead_id);
-  const [lead] = await ctx.sql`select l.*, o.url as opp_url, o.title as opp_title, o.analysis, o.source_key, c.email as contact_email,
+  const [lead] = await ctx.sql`select l.*, o.url as opp_url, o.title as opp_title, o.buyer_name as opp_buyer, o.analysis, o.source_key, c.email as contact_email,
       c.handle as contact_handle, c.do_not_contact, co.name as company_name
     from public.leads l left join public.opportunities o on o.id = l.opportunity_id
     left join public.contacts c on c.id = l.contact_id left join public.companies co on co.id = l.company_id where l.id = ${leadId}`;
@@ -137,7 +140,7 @@ ${untrusted(isProspect ? 'business-listing' : 'client-request', String(evidence[
   }
   // Compliance / anti-spam gate: the writer is told exactly what was refused and fixes it (twice at most) before giving up.
   const check = (r: typeof res) => [...outreachViolations(`${r.data.body.trim()}\n${profile.disclosure}`, profile.disclosure),
-    ...(isProspect ? spamSignals(r.data.subject, r.data.body.trim()) : [])];
+    ...(isProspect ? spamSignals(r.data.subject, r.data.body.trim(), String(lead.opp_buyer ?? lead.company_name ?? '')) : [])];
   let violations = check(res);
   for (let fix = 0; fix < 2 && violations.length; fix++) {
     res = await ctx.ai.generate({ roleKey: 'sales_agent', taskId: ctx.task.id, tier: 'standard', schema: OutreachSchema, maxTokens: 900, temperature: 0.3,

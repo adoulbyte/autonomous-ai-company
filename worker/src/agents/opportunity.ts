@@ -103,6 +103,9 @@ const prospectFromDirectory = async (ctx: Parameters<Handler>[0], key: string, s
     const [{ n: today }] = await tx`select count(*)::int as n from public.leads l join public.sources s on s.key = l.source
         where s.kind = 'directory' and l.created_at >= date_trunc('day', now())`;
     let room = Math.max(0, dailyProspectCap(policy) - Number(today));
+    // Never prepare more than one day of sending ahead (emails only leave on weekday mornings: weekends must not pile up).
+    const [{ n: waiting }] = await tx`select count(*)::int as n from public.messages where direction = 'outbound' and status = 'approved' and idempotency_key like 'outreach:%'`;
+    room = Math.max(0, Math.min(room, dailyProspectCap(policy) - Number(waiting)));
     let created = 0, duplicates = 0, pursued = 0, kept = 0;
     // Prospects kept from previous days go first.
     const backlog = await tx`select o.id, o.external_id from public.opportunities o join public.sources s on s.key = o.source_key
