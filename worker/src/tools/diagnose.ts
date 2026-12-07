@@ -41,6 +41,14 @@ try {
   show('reply intents (non-automatic, counts only)', await sql`select coalesce(m.classification->>'category','?') category, coalesce(m.classification->>'intent','?') intent, count(*)::int n
       from public.messages m join public.conversations c on c.id = m.conversation_id where m.direction = 'inbound' and c.lead_id is not null and coalesce(m.classification->>'automated','') = ''
       group by 1,2 order by 3 desc`.catch((e) => String(e.message)));
+  show('send failures by cause', await sql`select date_trunc('hour', created_at) h, case when error ~* '5\.4\.5|daily.*(limit|quota)|sending limit|limit exceeded' then 'Gmail daily sending limit'
+      when error ~* '4\.7\.|rate|too many|temporar|421|450|451' then 'Gmail rate limit / temporary' when error ~* 'auth|535|password|credentials' then 'mailbox login'
+      when error ~* 'timed out|timeout' then 'timeout' else 'other: ' || left(regexp_replace(error, '[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+', '<email>', 'g'), 80) end cause, count(*)::int n
+      from public.tasks where type = 'comms.send' and status in ('dead','retry_wait') and created_at > now() - interval '3 days' group by 1,2 order by 1 desc limit 12`.catch((e) => String(e.message)));
+  show('prospecting emails sent per hour (today)', await sql`select date_trunc('hour', sent_at) h, count(*) filter (where idempotency_key like 'outreach:%')::int first, count(*) filter (where idempotency_key like 'followup:%')::int followups
+      from public.messages where direction = 'outbound' and status = 'sent' and sent_at >= now() - interval '24 hours' group by 1 order by 1`.catch((e) => String(e.message)));
+  show('messages with send errors', await sql`select status, count(*)::int n, left(regexp_replace(coalesce(last_error,''), '[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+', '<email>', 'g'), 120) err from public.messages
+      where direction = 'outbound' and last_error is not null and updated_at > now() - interval '3 days' group by 1,3 order by 2 desc limit 8`.catch((e) => String(e.message)));
   show('task errors', await sql`select type, status, left(regexp_replace(error, '(:.*$)|([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+)', '', 'g'), 90) err, count(*)::int n from public.tasks where error is not null group by 1,2,3 order by 4 desc limit 15`);
   show('pending task age', await sql`select type, min(created_at) oldest, min(run_after) next_run_after from public.tasks where status = 'pending' group by 1`.catch((e) => String(e.message)));
   show('settings', await sql`select key, value from public.settings where key in ('business.mode','comms.policy','scoring.rules','system.kill_switch','autonomy.policy')`);
