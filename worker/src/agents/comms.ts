@@ -60,9 +60,11 @@ export const sendOutbox: Handler = async (ctx) => {
   let firstToday = Number(firstSentToday);
   // Steady pace whatever the number of cycles: at most 6 prospecting emails (first emails + follow-ups) per 20 minutes,
   // and follow-ups capped per day like first emails (no Monday burst after a weekend).
-  const [{ n: recent }] = await ctx.sql`select count(*)::int as n from public.messages where direction = 'outbound' and status = 'sent'
-      and (idempotency_key like 'outreach:%' or idempotency_key like 'followup:%') and sent_at > now() - interval '20 minutes'`;
-  const allowance = Math.max(0, 6 - Number(recent));
+  // Shared fairly: 4 first emails + 2 follow-ups per 20 minutes (follow-ups must not crowd out first emails, nor the reverse).
+  const [{ first: recentFirst, follow: recentFollow }] = await ctx.sql`select count(*) filter (where idempotency_key like 'outreach:%')::int as first,
+      count(*) filter (where idempotency_key like 'followup:%')::int as follow from public.messages where direction = 'outbound' and status = 'sent'
+      and sent_at > now() - interval '20 minutes'`;
+  let firstSlots = Math.max(0, 4 - Number(recentFirst)); let followSlots = Math.max(0, 2 - Number(recentFollow));
   const [{ n: followSentToday }] = await ctx.sql`select count(*)::int as n from public.messages where direction = 'outbound' and status = 'sent'
       and idempotency_key like 'followup:%' and sent_at >= date_trunc('day', now())`;
   let followToday = Number(followSentToday);
@@ -82,7 +84,8 @@ export const sendOutbox: Handler = async (ctx) => {
       if (prospecting && pacing && !inSendWindow(String(m.country ?? 'FR'), String(m.city ?? ''), window)) continue;
       // Mailbox warm-up: first emails are capped per day at SENDING time too (prospects prepared on a weekend do not all go out on Monday).
       if (/^outreach:/.test(String(m.idempotency_key ?? '')) && firstToday >= warmCap) continue;
-      if (prospecting && sentOutreach >= allowance) continue;
+      const isFirst = /^outreach:/.test(String(m.idempotency_key ?? ''));
+      if (prospecting && (isFirst ? firstSlots : followSlots) <= 0) continue;
       if (/^followup:/.test(String(m.idempotency_key ?? '')) && followToday >= warmCap) continue;   // at most 5 prospecting emails per run; the rest go next cycle (checked BEFORE waiting)
       if (prospecting && sentOutreach > 0 && pacing) {
         const wait = 25000 + Math.random() * 35000;   // human-like pace
@@ -100,6 +103,7 @@ export const sendOutbox: Handler = async (ctx) => {
         attachments: prospecting ? attachments : (logo ? [...attachments, logo] : attachments) });
       if (prospecting) sentOutreach++;
       if (/^outreach:/.test(String(m.idempotency_key ?? ''))) firstToday++;
+      if (prospecting) { if (/^outreach:/.test(String(m.idempotency_key ?? ''))) firstSlots--; else followSlots--; }
       if (/^followup:/.test(String(m.idempotency_key ?? ''))) followToday++;
       await ctx.sql.begin(async (tx) => {
         await tx`select set_config('app.actor', 'agent:mail_clerk', true)`;
